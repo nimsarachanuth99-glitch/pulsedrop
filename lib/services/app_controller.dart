@@ -129,13 +129,23 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> scanNow() async {
+    if (isScanning) return;
     isScanning = true;
     notifyListeners();
-    await refreshNetwork();
-    await discovery.scanNow();
-    await Future<void>.delayed(const Duration(milliseconds: 900));
-    isScanning = false;
-    notifyListeners();
+    try {
+      await refreshNetwork();
+      await discovery.scanNow(targetPort: settings.port);
+      if (nearbyDevices.isEmpty) {
+        _toast('No devices found yet. Check same Wi-Fi & Windows Firewall.');
+      } else {
+        _toast(
+          'Found ${nearbyDevices.length} nearby device${nearbyDevices.length == 1 ? '' : 's'}',
+        );
+      }
+    } finally {
+      isScanning = false;
+      notifyListeners();
+    }
   }
 
   Future<DeviceInfo?> addDeviceByIp(String rawAddress) async {

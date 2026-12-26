@@ -104,6 +104,8 @@ class TransferServer {
         await _handlePortal(req);
       } else if (req.method == 'GET' && path == '/api/info') {
         _sendJson(req.response, HttpStatus.ok, selfProvider().toJson());
+      } else if (req.method == 'POST' && path == '/api/register') {
+        await _handleRegister(req);
       } else if (req.method == 'POST' && path == '/api/pair/verify') {
         await _handleVerifyPin(req);
       } else if (req.method == 'POST' && path == '/api/transfer/request') {
@@ -137,6 +139,24 @@ class TransferServer {
     req.response.headers.contentType = ContentType.html;
     req.response.write(html);
     await req.response.close();
+  }
+
+  Future<void> _handleRegister(HttpRequest req) async {
+    final body = await _readJson(req);
+    final remoteIp = req.connectionInfo?.remoteAddress.address ?? 'unknown';
+    final self = selfProvider();
+
+    if (body['protocol'] == 'pulsedrop-1') {
+      final id = (body['id'] ?? '').toString();
+      if (id.isNotEmpty && id != self.id) {
+        final peer = DeviceInfo.fromJson(body, fallbackIp: remoteIp);
+        if (peer.platform != 'web' && peer.port > 0) {
+          onPeerSeen(peer);
+        }
+      }
+    }
+
+    _sendJson(req.response, HttpStatus.ok, self.toJson());
   }
 
   Future<void> _handleVerifyPin(HttpRequest req) async {

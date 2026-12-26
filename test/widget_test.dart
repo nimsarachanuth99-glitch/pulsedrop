@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:pulsedrop/models/models.dart';
+import 'package:pulsedrop/services/discovery_service.dart';
 import 'package:pulsedrop/services/transfer_client.dart';
 import 'package:pulsedrop/services/transfer_server.dart';
 import 'package:pulsedrop/utils/formatters.dart';
@@ -128,6 +129,57 @@ void main() {
 
       await server.stop();
       await tempDir.delete(recursive: true);
+    });
+
+    test('POST /api/register performs two-way peer discovery', () async {
+      DeviceInfo? discoveredByServer;
+      final serverDevice = DeviceInfo(
+        id: 'pc-1',
+        alias: 'My PC',
+        platform: 'windows',
+        ip: '127.0.0.1',
+        port: 0,
+        lastSeen: DateTime.now(),
+      );
+      final phoneDevice = DeviceInfo(
+        id: 'phone-1',
+        alias: 'My Phone',
+        platform: 'android',
+        ip: '127.0.0.1',
+        port: 53317,
+        lastSeen: DateTime.now(),
+      );
+
+      final server = TransferServer(
+        selfProvider: () => serverDevice,
+        saveDirProvider: () => Directory.systemTemp.path,
+        pinEnabledProvider: () => false,
+        pinCodeProvider: () => '000000',
+        sharedFilesProvider: () => const [],
+        isTrustedProvider: (_) => false,
+        autoAcceptTrustedProvider: () => false,
+        onApprovalRequest: (_) async => true,
+        onPeerSeen: (peer) => discoveredByServer = peer,
+        onTransferUpdate: (_) {},
+        onHistoryAdded: (_) {},
+        onTextReceived: (_, _) {},
+      );
+
+      expect(await server.start(0), isTrue);
+      final port = server.boundPort!;
+
+      final client = DiscoveryService();
+      await client.start(() => phoneDevice);
+      final found = await client.probeByIp('127.0.0.1', port);
+
+      expect(found?.id, 'pc-1');
+      expect(found?.alias, 'My PC');
+      expect(discoveredByServer?.id, 'phone-1');
+      expect(discoveredByServer?.alias, 'My Phone');
+
+      await client.stop();
+      client.dispose();
+      await server.stop();
     });
   });
 }
