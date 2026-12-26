@@ -51,14 +51,39 @@ bool looksLikeUrl(String text) {
   return (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty;
 }
 
-/// Sanitizes a relative file path to block directory traversal and invalid characters.
+/// Normalizes IPv6-mapped IPv4 addresses such as `::ffff:192.168.1.5`.
+String normalizeIp(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.startsWith('::ffff:')) {
+    return trimmed.substring(7);
+  }
+  return trimmed;
+}
+
+bool _isWindowsReservedName(String name) {
+  final base = p.basenameWithoutExtension(name).toUpperCase();
+  return const [
+    'CON', 'PRN', 'AUX', 'NUL',
+    'COM1', 'COM2', 'COM3', 'COM4', 'COM5', 'COM6', 'COM7', 'COM8', 'COM9',
+    'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
+  ].contains(base);
+}
+
+/// Sanitizes a relative file path to block directory traversal and invalid Windows/Android characters.
 String sanitizeRelativePath(String rawPath) {
   final unified = rawPath.replaceAll('\\', '/');
   final segments = unified
       .split('/')
       .map((s) => s.trim())
       .where((s) => s.isNotEmpty && s != '.' && s != '..')
-      .map((s) => s.replaceAll(RegExp(r'[<>:"|?*\x00-\x1F]'), '_'))
+      .map((s) {
+        var cleaned = s
+            .replaceAll(RegExp(r'[<>:"|?*\x00-\x1F]'), '_')
+            .replaceAll(RegExp(r'[. ]+$'), '');
+        if (cleaned.isEmpty) cleaned = 'file';
+        if (_isWindowsReservedName(cleaned)) cleaned = '_$cleaned';
+        return cleaned;
+      })
       .toList();
   if (segments.isEmpty) {
     return 'received_${DateTime.now().millisecondsSinceEpoch}';
@@ -67,9 +92,15 @@ String sanitizeRelativePath(String rawPath) {
 }
 
 String sanitizeFilename(String name) {
-  final cleaned = name.replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_').trim();
+  var cleaned = name
+      .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1F]'), '_')
+      .replaceAll(RegExp(r'[. ]+$'), '')
+      .trim();
   if (cleaned.isEmpty || cleaned == '.' || cleaned == '..') {
     return 'received_${DateTime.now().millisecondsSinceEpoch}';
+  }
+  if (_isWindowsReservedName(cleaned)) {
+    cleaned = '_$cleaned';
   }
   return cleaned;
 }

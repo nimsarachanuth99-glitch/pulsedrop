@@ -12,6 +12,14 @@ Future<void> showIncomingOfferDialog({
   required Future<void> Function(bool accept, bool trust) onDecision,
 }) async {
   var trustSender = false;
+  var dialogOpen = true;
+  offer.decision.future.whenComplete(() {
+    if (dialogOpen && context.mounted) {
+      dialogOpen = false;
+      final nav = Navigator.of(context, rootNavigator: true);
+      if (nav.canPop()) nav.pop();
+    }
+  });
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -114,6 +122,7 @@ Future<void> showIncomingOfferDialog({
           actions: [
             TextButton(
               onPressed: () async {
+                dialogOpen = false;
                 Navigator.of(ctx).pop();
                 await onDecision(false, false);
               },
@@ -121,6 +130,7 @@ Future<void> showIncomingOfferDialog({
             ),
             FilledButton.icon(
               onPressed: () async {
+                dialogOpen = false;
                 Navigator.of(ctx).pop();
                 await onDecision(true, trustSender);
               },
@@ -136,6 +146,7 @@ Future<void> showIncomingOfferDialog({
       },
     ),
   );
+  dialogOpen = false;
 }
 
 Future<String?> showPinPromptDialog(

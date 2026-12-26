@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -123,6 +125,21 @@ class ReceiveScreen extends StatelessWidget {
                 ],
               ),
             ),
+            if (!ctrl.serverRunning && ctrl.server.lastStartError != null) ...[
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppColors.rose.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  'Server error: ${ctrl.server.lastStartError}',
+                  style: const TextStyle(color: AppColors.rose, fontSize: 12),
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             SizedBox(
               width: double.infinity,
@@ -148,6 +165,28 @@ class ReceiveScreen extends StatelessWidget {
                   ctrl.serverRunning ? 'Pause Receiving' : 'Start Receiving',
                 ),
               ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: ctrl.openSaveFolder,
+                    icon: const Icon(Icons.folder_open_rounded, size: 17),
+                    label: const Text('Open Folder'),
+                  ),
+                ),
+                if (Platform.isWindows) ...[
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: ctrl.allowInWindowsFirewall,
+                      icon: const Icon(Icons.shield_rounded, size: 17),
+                      label: const Text('Allow Firewall'),
+                    ),
+                  ),
+                ],
+              ],
             ),
           ],
         ),

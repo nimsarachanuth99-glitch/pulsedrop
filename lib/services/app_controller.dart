@@ -278,7 +278,7 @@ class AppController extends ChangeNotifier {
     final batch = List<StagedFile>.from(stagedFiles);
     _toast('Waiting for ${target.alias} to accept...');
     try {
-      await _client.sendFiles(
+      final result = await _client.sendFiles(
         self: selfDevice,
         target: target,
         files: batch,
@@ -286,9 +286,57 @@ class AppController extends ChangeNotifier {
         onProgress: _upsertActiveTransfer,
         onHistory: _recordHistory,
       );
-      _toast('Finished sending to ${target.alias}');
+      if (result.failed > 0) {
+        _toast(
+          'Sent ${result.succeeded}, failed ${result.failed} to ${target.alias}',
+        );
+      } else if (result.cancelled > 0 && result.succeeded == 0) {
+        _toast('Transfer cancelled');
+      } else {
+        _toast(
+          'Sent ${result.succeeded} file${result.succeeded == 1 ? '' : 's'} to ${target.alias}',
+        );
+      }
     } catch (e) {
       _toast('Send failed: ${e.toString().replaceFirst('Exception: ', '')}');
+    }
+  }
+
+  /// Opens the received-files folder in Windows Explorer.
+  Future<void> openSaveFolder() async {
+    try {
+      await settings.ensureSaveDirExists();
+      if (Platform.isWindows) {
+        await Process.run('explorer', [settings.saveDir]);
+      } else if (Platform.isMacOS) {
+        await Process.run('open', [settings.saveDir]);
+      } else if (Platform.isLinux) {
+        await Process.run('xdg-open', [settings.saveDir]);
+      } else {
+        await Clipboard.setData(ClipboardData(text: settings.saveDir));
+        _toast('Save path copied: ${settings.saveDir}');
+      }
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: settings.saveDir));
+      _toast('Save path copied: ${settings.saveDir}');
+    }
+  }
+
+  /// Adds Windows Firewall inbound allow rules for PulseDrop TCP & UDP ports via UAC prompt.
+  Future<void> allowInWindowsFirewall() async {
+    if (!Platform.isWindows) return;
+    final port = settings.port;
+    final psCommand =
+        'Start-Process netsh -Verb RunAs -ArgumentList \'advfirewall firewall add rule name="PulseDrop TCP" dir=in action=allow protocol=TCP localport=$port profile=any\'; '
+        'Start-Process netsh -Verb RunAs -ArgumentList \'advfirewall firewall add rule name="PulseDrop UDP" dir=in action=allow protocol=UDP localport=53318 profile=any\'';
+    try {
+      await Process.run('powershell', ['-NoProfile', '-Command', psCommand]);
+      _toast('Requested Windows Firewall allow rules for TCP $port & UDP 53318');
+    } catch (e) {
+      final manual =
+          'netsh advfirewall firewall add rule name="PulseDrop TCP" dir=in action=allow protocol=TCP localport=$port profile=any';
+      await Clipboard.setData(ClipboardData(text: manual));
+      _toast('Copied firewall command to clipboard');
     }
   }
 

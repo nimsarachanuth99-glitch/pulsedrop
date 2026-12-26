@@ -30,6 +30,7 @@ class TransferServer {
   final Map<String, _AuthorizedSession> _sessions = {};
   final _uuid = const Uuid();
   String _portalDownloadToken = '';
+  String? lastStartError;
 
   final DeviceInfo Function() selfProvider;
   final String Function() saveDirProvider;
@@ -67,15 +68,20 @@ class TransferServer {
 
   Future<bool> start(int port) async {
     await stop();
+    lastStartError = null;
     try {
+      // shared: false guarantees exclusive ownership on Windows so we never
+      // silently share or fail to receive inbound requests.
       _server = await HttpServer.bind(
         InternetAddress.anyIPv4,
         port,
-        shared: true,
+        shared: false,
       );
+      _server!.autoCompress = false;
       _server!.listen(_handleRequest, onError: (_) {});
       return true;
-    } catch (_) {
+    } catch (e) {
+      lastStartError = e.toString();
       _server = null;
       return false;
     }
@@ -103,7 +109,7 @@ class TransferServer {
       if (req.method == 'GET' && path == '/') {
         await _handlePortal(req);
       } else if (req.method == 'GET' && path == '/api/info') {
-        _sendJson(req.response, HttpStatus.ok, selfProvider().toJson());
+        await _sendJson(req.response, HttpStatus.ok, selfProvider().toJson());
       } else if (req.method == 'POST' && path == '/api/register') {
         await _handleRegister(req);
       } else if (req.method == 'POST' && path == '/api/pair/verify') {
@@ -117,15 +123,19 @@ class TransferServer {
       } else if (req.method == 'GET' && path.startsWith('/download/')) {
         await _handleDownload(req);
       } else {
-        _sendJson(req.response, HttpStatus.notFound, {'error': 'Not found'});
+        await _sendJson(req.response, HttpStatus.notFound, {'error': 'Not found'});
       }
     } catch (e) {
       try {
-        _sendJson(req.response, HttpStatus.internalServerError, {
+        await _sendJson(req.response, HttpStatus.internalServerError, {
           'error': e.toString(),
         });
       } catch (_) {}
     }
+  }
+
+  String _remoteIp(HttpRequest req) {
+    return normalizeIp(req.connectionInfo?.remoteAddress.address ?? 'unknown');
   }
 
   Future<void> _handlePortal(HttpRequest req) async {
@@ -143,7 +153,7 @@ class TransferServer {
 
   Future<void> _handleRegister(HttpRequest req) async {
     final body = await _readJson(req);
-    final remoteIp = req.connectionInfo?.remoteAddress.address ?? 'unknown';
+    final remoteIp = _remoteIp(req);
     final self = selfProvider();
 
     if (body['protocol'] == 'pulsedrop-1') {
@@ -156,22 +166,22 @@ class TransferServer {
       }
     }
 
-    _sendJson(req.response, HttpStatus.ok, self.toJson());
+    await _sendJson(req.response, HttpStatus.ok, self.toJson());
   }
 
   Future<void> _handleVerifyPin(HttpRequest req) async {
     final body = await _readJson(req);
     final pin = (body['pin'] ?? '').toString().trim();
     if (!pinEnabledProvider() || pin == pinCodeProvider()) {
-      _sendJson(req.response, HttpStatus.ok, {'ok': true});
+      await _sendJson(req.response, HttpStatus.ok, {'ok': true});
     } else {
-      _sendJson(req.response, HttpStatus.forbidden, {'error': 'Invalid PIN'});
+      await _sendJson(req.response, HttpStatus.forbidden, {'error': 'Invalid PIN'});
     }
   }
 
   Future<void> _handleTransferRequest(HttpRequest req) async {
     final body = await _readJson(req);
-    final remoteIp = req.connectionInfo?.remoteAddress.address ?? 'unknown';
+    final remoteIp = _remoteIp(req);
 
     final senderJson = body['sender'];
     final sender = senderJson is Map<String, dynamic>
@@ -191,7 +201,7 @@ class TransferServer {
     final trusted = isTrustedProvider(sender.id);
     final pin = (body['pin'] ?? '').toString().trim();
     if (pinEnabledProvider() && !trusted && pin != pinCodeProvider()) {
-      _sendJson(req.response, HttpStatus.forbidden, {
+      await _sendJson(req.response, HttpStatus.forbidden, {
         'error': 'Invalid or missing device PIN',
       });
       return;
@@ -204,7 +214,7 @@ class TransferServer {
         .toList();
 
     if (offeredFiles.isEmpty) {
-      _sendJson(req.response, HttpStatus.badRequest, {
+      await _sendJson(req.response, HttpStatus.badRequest, {
         'error': 'No files specified',
       });
       return;
@@ -226,11 +236,17 @@ class TransferServer {
     }
 
     if (!accepted) {
-      _sendJson(req.response, HttpStatus.forbidden, {
+      await _sendJson(req.response, HttpStatus.forbidden, {
         'error': 'Transfer declined by receiver',
       });
       return;
     }
+
+    // Prune stale sessions older than 2 hours.
+    final now = DateTime.now();
+    _sessions.removeWhere(
+      (_, s) => now.difference(s.createdAt).inHours >= 2,
+    );
 
     final token = _uuid.v4().replaceAll('-', '');
     _sessions[sessionId] = _AuthorizedSession(
@@ -238,10 +254,10 @@ class TransferServer {
       token: token,
       sender: sender,
       expectedFiles: {for (final f in offeredFiles) f.id: f},
-      createdAt: DateTime.now(),
+      createdAt: now,
     );
 
-    _sendJson(req.response, HttpStatus.ok, {
+    await _sendJson(req.response, HttpStatus.ok, {
       'accepted': true,
       'sessionId': sessionId,
       'token': token,
@@ -255,7 +271,7 @@ class TransferServer {
 
     final session = _sessions[sessionId];
     if (session == null || session.token != token) {
-      _sendJson(req.response, HttpStatus.forbidden, {
+      await _sendJson(req.response, HttpStatus.forbidden, {
         'error': 'Invalid or expired transfer session',
       });
       return;
@@ -342,7 +358,7 @@ class TransferServer {
         localPath: targetFile.path,
       ));
 
-      _sendJson(req.response, HttpStatus.ok, {
+      await _sendJson(req.response, HttpStatus.ok, {
         'ok': true,
         'savedName': p.basename(targetFile.path),
         'bytes': received,
@@ -369,7 +385,7 @@ class TransferServer {
         success: false,
         error: e.toString(),
       ));
-      _sendJson(req.response, HttpStatus.internalServerError, {
+      await _sendJson(req.response, HttpStatus.internalServerError, {
         'error': e.toString(),
       });
     }
@@ -377,10 +393,10 @@ class TransferServer {
 
   Future<void> _handleClipboard(HttpRequest req) async {
     final body = await _readJson(req);
-    final remoteIp = req.connectionInfo?.remoteAddress.address ?? 'unknown';
+    final remoteIp = _remoteIp(req);
     final text = (body['text'] ?? '').toString();
     if (text.trim().isEmpty) {
-      _sendJson(req.response, HttpStatus.badRequest, {'error': 'Empty text'});
+      await _sendJson(req.response, HttpStatus.badRequest, {'error': 'Empty text'});
       return;
     }
 
@@ -402,7 +418,7 @@ class TransferServer {
     final trusted = isTrustedProvider(sender.id);
     final pin = (body['pin'] ?? '').toString().trim();
     if (pinEnabledProvider() && !trusted && pin != pinCodeProvider()) {
-      _sendJson(req.response, HttpStatus.forbidden, {
+      await _sendJson(req.response, HttpStatus.forbidden, {
         'error': 'Invalid or missing device PIN',
       });
       return;
@@ -422,25 +438,25 @@ class TransferServer {
       textContent: text,
     ));
 
-    _sendJson(req.response, HttpStatus.ok, {'ok': true});
+    await _sendJson(req.response, HttpStatus.ok, {'ok': true});
   }
 
   Future<void> _handleDownload(HttpRequest req) async {
     final segments = req.uri.pathSegments;
     // /download/<token>/<fileId>
     if (segments.length < 3 || segments[1] != _portalDownloadToken) {
-      _sendJson(req.response, HttpStatus.forbidden, {'error': 'Invalid link'});
+      await _sendJson(req.response, HttpStatus.forbidden, {'error': 'Invalid link'});
       return;
     }
     final fileId = segments[2];
     final shared = sharedFilesProvider().where((f) => f.id == fileId).toList();
     if (shared.isEmpty) {
-      _sendJson(req.response, HttpStatus.notFound, {'error': 'File not found'});
+      await _sendJson(req.response, HttpStatus.notFound, {'error': 'File not found'});
       return;
     }
     final file = File(shared.first.path);
     if (!await file.exists()) {
-      _sendJson(req.response, HttpStatus.notFound, {'error': 'File missing'});
+      await _sendJson(req.response, HttpStatus.notFound, {'error': 'File missing'});
       return;
     }
 
@@ -480,11 +496,15 @@ class TransferServer {
     return decoded is Map<String, dynamic> ? decoded : {};
   }
 
-  void _sendJson(HttpResponse resp, int code, Map<String, dynamic> data) {
+  Future<void> _sendJson(
+    HttpResponse resp,
+    int code,
+    Map<String, dynamic> data,
+  ) async {
     resp.statusCode = code;
     resp.headers.contentType = ContentType.json;
     resp.write(jsonEncode(data));
-    resp.close();
+    await resp.close();
   }
 
   void _setCorsHeaders(HttpResponse resp) {

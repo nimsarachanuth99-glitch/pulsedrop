@@ -28,6 +28,13 @@ void main() {
       expect(looksLikeUrl('http://192.168.1.10:53317'), isTrue);
       expect(looksLikeUrl('just some plain text'), isFalse);
     });
+
+    test('sanitizeFilename and normalizeIp handle Windows edge cases', () {
+      expect(sanitizeFilename('CON.txt'), '_CON.txt');
+      expect(sanitizeFilename('report. '), 'report');
+      expect(normalizeIp('::ffff:192.168.1.42'), '192.168.1.42');
+      expect(normalizeIp('192.168.1.42'), '192.168.1.42');
+    });
   });
 
   group('TransferServer & TransferClient integration', () {
